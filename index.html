@@ -1114,13 +1114,6 @@
   }
   .loading-modal[data-theme="light"] .loading-text { color: #14181d; }
   .loading-modal[data-theme="light"] .loading-sub { color: rgba(20, 24, 29, 0.46); }
-  .loading-modal[data-theme="light"] .dd-bar {
-    background: rgba(20, 24, 29, 0.10);
-    box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55), inset 0 -1px 1px rgba(20, 24, 29, 0.06);
-  }
-  .loading-modal[data-theme="light"] .dd-bar::before {
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0));
-  }
   .loading-modal[data-theme="light"] #cancelFpBtn {
     border-color: rgba(20, 24, 29, 0.18) !important;
     background: rgba(20, 24, 29, 0.05) !important;
@@ -1142,49 +1135,43 @@
     margin-bottom: 0;
     letter-spacing: 0.04em;
   }
-  /* 加载指示：液态玻璃条 + 一束蓝光扫过 */
+  /* 加载指示：分段式进度条（一段一段点亮，带真实进度） */
   .dd-bar {
-    width: 200px;
-    height: 6px;
+    width: 202px;
+    height: 5px;
     margin: 26px auto 0;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.07);
-    box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.10);
-    overflow: hidden;
-    position: relative;
+    display: flex;
+    gap: 4px;
+    align-items: stretch;
   }
-  .dd-bar::before {
-    content: '';
-    position: absolute;
-    inset: 0 0 50% 0;
-    border-radius: 6px 6px 0 0;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0));
-    pointer-events: none;
-    z-index: 2;
-  }
-  .dd-bar::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 46%;
+  .dd-bar i {
+    flex: 1 1 0;
     height: 100%;
-    border-radius: 6px;
-    background: linear-gradient(90deg,
-      rgba(26, 159, 255, 0) 0%,
-      rgba(26, 159, 255, 0.92) 22%,
-      #9FE4FF 50%,
-      rgba(26, 159, 255, 0.92) 78%,
-      rgba(26, 159, 255, 0) 100%);
-    box-shadow: 0 0 18px rgba(26, 159, 255, 0.7);
-    animation: ddFlow 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-    will-change: transform, opacity;
+    border-radius: 2.5px;
+    background: rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+    transition: box-shadow 0.28s cubic-bezier(0.4, 0, 0.2, 1);
   }
-  @keyframes ddFlow {
-    0%   { transform: translateX(-100%); opacity: 0; }
-    14%  { opacity: 1; }
-    86%  { opacity: 1; }
-    100% { transform: translateX(310%); opacity: 0; }
+  .dd-bar i.on {
+    background: #1A9FFF;
+    box-shadow: 0 0 9px rgba(26, 159, 255, 0.55), inset 0 0 0 0.5px rgba(120, 200, 255, 0.35);
+  }
+  .dd-bar i.tip {
+    background: linear-gradient(90deg, #1A9FFF, #9FE4FF);
+    box-shadow: 0 0 12px rgba(26, 159, 255, 0.8);
+  }
+  /* 浅色主题：底槽加深、段间留白更清晰 */
+  .loading-modal[data-theme="light"] .dd-bar i {
+    background: rgba(20, 24, 29, 0.13);
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.35);
+  }
+  .loading-modal[data-theme="light"] .dd-bar i.on {
+    background: #1A9FFF;
+    box-shadow: 0 0 8px rgba(26, 159, 255, 0.38);
+  }
+  .loading-modal[data-theme="light"] .dd-bar i.tip {
+    background: linear-gradient(90deg, #1A9FFF, #7FD6FF);
+    box-shadow: 0 0 11px rgba(26, 159, 255, 0.6);
   }
   /* 邮箱后缀联想下拉：输入 @ 时自动弹出可选后缀（fixed 挂 body，不受卡片裁剪影响） */
   .email-suggest {
@@ -1715,7 +1702,7 @@
   <div class="loading-box">
     <div class="loading-text">加载中…</div>
     <div class="loading-sub">QXNET · 安全认证环境</div>
-    <div class="dd-bar"></div>
+    <div class="dd-bar" id="ddBar"></div>
   </div>
 </div>
 
@@ -2066,12 +2053,13 @@
       box.innerHTML = `
         <div class="loading-text">请验证指纹以绑定…</div>
         <div class="loading-sub">QXNET · 安全认证环境</div>
-        <div class="dd-bar"></div>
+        <div class="dd-bar" id="ddBar"></div>
             <button id="cancelFpBtn" style="margin-top:26px;padding:10px 30px;border-radius:999px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);font-size:14px;color:rgba(255,255,255,0.82);cursor:pointer;">取消</button>
       `;
       loadingModal.classList.add('show');
       bootOpen = true;
       bootRestart();
+      startSegBar(10000);
       
       // 取消按钮
       const cancelBtn = document.getElementById('cancelFpBtn');
@@ -2611,6 +2599,50 @@
   let loadingOpenAt = 0, loadingHideTimer = 0, bootSplash = false, loadingCloseCbs = [];
   let loadingMinMs = 1400; // loading 最短展示；关键认证流程 4s（加速播完整轮启动动画）
 
+  // 分段进度条：SEG_COUNT 段按真实耗时逐段点亮，最后一段带高光推进感
+  const SEG_COUNT = 14;
+  let segRaf = 0, segStartTime = 0, segGoalMs = 1400, segEls = [];
+  function buildSegBar() {
+    const bars = loadingModal ? loadingModal.querySelectorAll('.dd-bar') : [];
+    const bar = bars.length ? bars[bars.length - 1] : document.getElementById('ddBar');
+    if (!bar) { segEls = []; return; }
+    if (bar.childElementCount !== SEG_COUNT) {
+      bar.innerHTML = '';
+      for (let i = 0; i < SEG_COUNT; i++) bar.appendChild(document.createElement('i'));
+    }
+    segEls = Array.prototype.slice.call(bar.children);
+  }
+  function paintSegBar(p, done) {
+    if (!segEls.length) return;
+    // 运行中最多点亮到倒数第二段，最后一段留到真正收起时补满（避免"全亮却在等"）
+    const span = done ? SEG_COUNT : SEG_COUNT - 1;
+    const lit = Math.min(SEG_COUNT, Math.max(0, Math.round(p * span) + (done ? 0 : 0)));
+    for (let i = 0; i < SEG_COUNT; i++) {
+      const el = segEls[i];
+      const isOn = i < lit, isTip = i === lit - 1 && lit < SEG_COUNT;
+      if (el.classList.contains('on') !== isOn) el.classList.toggle('on', isOn);
+      if (el.classList.contains('tip') !== isTip) el.classList.toggle('tip', isTip);
+    }
+  }
+  function startSegBar(goalMs) {
+    buildSegBar();
+    if (!segEls.length) return;
+    segGoalMs = goalMs > 0 ? goalMs : 1400;
+    segStartTime = performance.now();
+    paintSegBar(0);
+    if (segRaf) cancelAnimationFrame(segRaf);
+    const loop = function (now) {
+      const p = Math.min(1, (now - segStartTime) / segGoalMs);
+      paintSegBar(p);
+      if (p < 1 && bootOpen) segRaf = requestAnimationFrame(loop);
+      else segRaf = 0;
+    };
+    segRaf = requestAnimationFrame(loop);
+  }
+  function stopSegBar() {
+    if (segRaf) { cancelAnimationFrame(segRaf); segRaf = 0; }
+  }
+
   function showLoading(text = '加载中…', speed, full) {
     if (!loadingModal) return;
     if (bootSplash && !speed) return; // 启动屏播放期间，忽略其他流程的 loading 请求
@@ -2625,6 +2657,8 @@
     }
     loadingModal.classList.add('show');
     if (!bootOpen) { bootOpen = true; bootRestart(speed); }
+    const goal = bootSplash ? 6500 : (loadingMinMs || 1400);
+    startSegBar(goal);
   }
   // 真正收起 loading：动画播满后再隐藏，并执行等待中的回调
   function closeLoadingNow() {
@@ -2632,6 +2666,8 @@
     loadingModal.classList.remove('show');
     bootOpen = false;
     bootStop();
+    stopSegBar();
+    paintSegBar(1, true);
     const cbs = loadingCloseCbs; loadingCloseCbs = [];
     cbs.forEach(function (fn) { try { fn(); } catch (e) {} });
   }
