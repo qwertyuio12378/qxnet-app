@@ -1148,30 +1148,43 @@
     flex: 1 1 0;
     height: 100%;
     border-radius: 2.5px;
-    background: rgba(255, 255, 255, 0.12);
+    background-color: #2B333F;
     box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.07);
-    transition: box-shadow 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: background-color 0.42s cubic-bezier(0.22, 0.61, 0.36, 1),
+                box-shadow 0.5s ease;
+  }
+  .dd-bar i.warm {
+    background-color: #4FB4F2;
   }
   .dd-bar i.on {
-    background: #1A9FFF;
-    box-shadow: 0 0 9px rgba(26, 159, 255, 0.55), inset 0 0 0 0.5px rgba(120, 200, 255, 0.35);
+    background-color: #1A9FFF;
+    box-shadow: 0 0 9px rgba(26, 159, 255, 0.42), inset 0 0 0 0.5px rgba(130, 205, 255, 0.28);
   }
   .dd-bar i.tip {
-    background: linear-gradient(90deg, #1A9FFF, #9FE4FF);
-    box-shadow: 0 0 12px rgba(26, 159, 255, 0.8);
+    background-color: #7FD2FF;
+    box-shadow: 0 0 15px rgba(26, 159, 255, 0.78), 0 0 3px rgba(190, 235, 255, 0.6);
+    animation: segBreath 1.5s ease-in-out infinite;
+  }
+  /* 推进段轻微呼吸，避免卡在 13/14 时像僵住 */
+  @keyframes segBreath {
+    0%, 100% { filter: brightness(1); }
+    50%      { filter: brightness(1.16); }
   }
   /* 浅色主题：底槽加深、段间留白更清晰 */
   .loading-modal[data-theme="light"] .dd-bar i {
-    background: rgba(20, 24, 29, 0.13);
-    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.35);
+    background-color: #C6D2DE;
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.45);
+  }
+  .loading-modal[data-theme="light"] .dd-bar i.warm {
+    background-color: #5FC3F5;
   }
   .loading-modal[data-theme="light"] .dd-bar i.on {
-    background: #1A9FFF;
-    box-shadow: 0 0 8px rgba(26, 159, 255, 0.38);
+    background-color: #1A9FFF;
+    box-shadow: 0 0 8px rgba(26, 159, 255, 0.35);
   }
   .loading-modal[data-theme="light"] .dd-bar i.tip {
-    background: linear-gradient(90deg, #1A9FFF, #7FD6FF);
-    box-shadow: 0 0 11px rgba(26, 159, 255, 0.6);
+    background-color: #7FD2FF;
+    box-shadow: 0 0 13px rgba(26, 159, 255, 0.55), 0 0 3px rgba(255, 255, 255, 0.85);
   }
   /* 邮箱后缀联想下拉：输入 @ 时自动弹出可选后缀（fixed 挂 body，不受卡片裁剪影响） */
   .email-suggest {
@@ -2620,8 +2633,10 @@
     for (let i = 0; i < SEG_COUNT; i++) {
       const el = segEls[i];
       const isOn = i < lit, isTip = i === lit - 1 && lit < SEG_COUNT;
+      const isWarm = isOn && !isTip && i >= lit - 3;
       if (el.classList.contains('on') !== isOn) el.classList.toggle('on', isOn);
       if (el.classList.contains('tip') !== isTip) el.classList.toggle('tip', isTip);
+      if (el.classList.contains('warm') !== isWarm) el.classList.toggle('warm', isWarm);
     }
   }
   function startSegBar(goalMs) {
