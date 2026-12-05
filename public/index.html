@@ -2035,6 +2035,11 @@
     if (!window.qnetAndroidObj || !window.qnetAndroidObj.qxFpStart) {
       showLoading('绑定中...');
       try {
+        if (!(await ensureSelfSession(saved.account))) {
+          hideLoading();
+          showToast('请先用密码登录后再开启指纹');
+          return;
+        }
         const { error } = await sb.rpc('qxnet_fp_create', {
           p_email: saved.account,
           p_cred_id: 'fp_' + Date.now()
@@ -2092,6 +2097,12 @@
         if (result && result.success) {
           // 验证成功，绑定到数据库
           showLoading('绑定中...');
+          if (!(await ensureSelfSession(saved.account))) {
+            hideLoading();
+            showToast('请先用密码登录后再开启指纹');
+            goMainPage();
+            return;
+          }
           const { error } = await sb.rpc('qxnet_fp_create', {
             p_email: saved.account,
             p_cred_id: 'fp_' + Date.now()
@@ -2145,6 +2156,11 @@
       if (credential) {
         // 保存到 Supabase
         const credId = btoa(String.fromCharCode(...new Uint8Array(credential.rawId)));
+        if (!(await ensureSelfSession(email))) {
+          hideLoading();
+          showToast('请先用密码登录后再录入指纹');
+          return;
+        }
         const { error } = await sb.rpc('qxnet_fp_create', { p_email: email, p_cred_id: credId });
         hideLoading();
         if (error) {
@@ -3177,6 +3193,15 @@
           // 保存人脸特征到 Supabase
           const email = $('faceAccountInput').value.trim();
           showLoading('保存人脸中…');
+          const selfOk = await ensureSelfSession(email);
+          if (!selfOk) {
+            hideLoading();
+            tip.textContent = '身份校验已过期，请返回上一步重新验证';
+            showToast('登录状态已失效，请重新验证身份');
+            faceCaptureBtn.textContent = '重试采集';
+            faceCaptureBtn.disabled = false;
+            return;
+          }
           const { error } = await sb.rpc('qxnet_face_enroll', {
             p_email: email,
             p_descriptor: Array.from(bestDescriptor),
@@ -4232,6 +4257,27 @@
       } catch (e2) {}
     } catch (e) {}
   }
+  // 绑定人脸/指纹前必须持有"本人"的登录会话：服务端据此校验 JWT 的 email
+  async function ensureSelfSession(email) {
+    const target = String(email || '').trim().toLowerCase();
+    if (!target || !sb) return false;
+    try {
+      const { data } = await sb.auth.getSession();
+      const cur = data && data.session && data.session.user ? String(data.session.user.email || '').toLowerCase() : '';
+      if (cur && cur === target) return true;
+    } catch (e) {}
+    // 会话丢失（老用户重开页面）时，用本地保存的密码静默换一次会话
+    try {
+      const saved = loadSavedLogin();
+      if (saved && saved.account && saved.password && String(saved.account).toLowerCase() === target) {
+        const mail = target.indexOf('@') > -1 ? target : target + '@qxnet.com';
+        const { error } = await sb.auth.signInWithPassword({ email: mail, password: saved.password });
+        if (!error) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function loadSavedLogin() {
     try {
       const sources = [];
