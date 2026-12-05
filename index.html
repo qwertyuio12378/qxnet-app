@@ -1792,7 +1792,7 @@
   let deviceId = readLocalDeviceId();
   const hadLocal = !!deviceId;
   const idLabel = document.getElementById('deviceIdLabel');
-  idLabel.textContent = hadLocal ? '设备ID: ' + deviceId + ' v13' : '设备ID: 识别中… v13';
+  idLabel.textContent = hadLocal ? '设备ID: ' + deviceId + ' v15' : '设备ID: 识别中… v15';
   if (hadLocal) reportVisit(deviceId);
 
   // 异步向后端注册/恢复：本地有→保活并确认；本地无→按 IP+设备特征找回旧 ID，找不到才新建
@@ -4456,13 +4456,11 @@
     });
   })();
 
-  // 启动屏：每次打开页面完整播放一轮真实启动动画（6.30s），播完自动进入登录页
-  (function launchBootScreen() {
-    try {
-      bootSplash = true;
-      showLoading('正在启动 QXNET', 1.0);
-      setTimeout(function () { bootSplash = false; hideLoading(true); }, 6500);
-    } catch (e) { bootSplash = false; }
+  // 启动屏已移除：打开页面直接进入登录页。
+  // QXBoot 动画与分段进度条保留，只在真正需要等待的操作（验证账号、登录、加载模型等）时出现。
+  (function ensureBootIdle() {
+    bootSplash = false;
+    if (loadingModal) loadingModal.classList.remove('show');
   })();
 
   // 提交
