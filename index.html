@@ -1792,7 +1792,7 @@
   let deviceId = readLocalDeviceId();
   const hadLocal = !!deviceId;
   const idLabel = document.getElementById('deviceIdLabel');
-  idLabel.textContent = hadLocal ? '设备ID: ' + deviceId + ' v12' : '设备ID: 识别中… v12';
+  idLabel.textContent = hadLocal ? '设备ID: ' + deviceId + ' v13' : '设备ID: 识别中… v13';
   if (hadLocal) reportVisit(deviceId);
 
   // 异步向后端注册/恢复：本地有→保活并确认；本地无→按 IP+设备特征找回旧 ID，找不到才新建
@@ -1948,14 +1948,10 @@
     // 检查是否已开启指纹登录
     showLoading('检查指纹登录状态...');
     try {
-      const { data: creds, error } = await sb
-        .from('user_fingerprints')
-        .select('id')
-        .eq('email', saved.account)
-        .limit(1);
+      const { data: fpExists, error } = await sb.rpc('qxnet_fp_exists', { p_email: saved.account });
       hideLoading();
       
-      if (error || !creds || creds.length === 0) {
+      if (error || !fpExists) {
         showToast('该账号未开启指纹登录，请先用密码登录');
         return;
       }
@@ -2039,13 +2035,10 @@
     if (!window.qnetAndroidObj || !window.qnetAndroidObj.qxFpStart) {
       showLoading('绑定中...');
       try {
-        const { error } = await sb
-          .from('user_fingerprints')
-          .insert({
-            email: saved.account,
-            cred_id: 'fp_' + Date.now(),
-            created_at: new Date().toISOString()
-          });
+        const { error } = await sb.rpc('qxnet_fp_create', {
+          p_email: saved.account,
+          p_cred_id: 'fp_' + Date.now()
+        });
         hideLoading();
         if (!error) {
           showToast('指纹登录已开启');
@@ -2099,13 +2092,10 @@
         if (result && result.success) {
           // 验证成功，绑定到数据库
           showLoading('绑定中...');
-          const { error } = await sb
-            .from('user_fingerprints')
-            .insert({
-              email: saved.account,
-              cred_id: 'fp_' + Date.now(),
-              created_at: new Date().toISOString()
-            });
+          const { error } = await sb.rpc('qxnet_fp_create', {
+            p_email: saved.account,
+            p_cred_id: 'fp_' + Date.now()
+          });
           hideLoading();
           if (!error) {
             showToast('指纹登录已开启');
@@ -2155,9 +2145,7 @@
       if (credential) {
         // 保存到 Supabase
         const credId = btoa(String.fromCharCode(...new Uint8Array(credential.rawId)));
-        const { error } = await supabaseClient
-          .from('user_fingerprints')
-          .insert([{ email: email, cred_id: credId, created_at: new Date().toISOString() }]);
+        const { error } = await sb.rpc('qxnet_fp_create', { p_email: email, p_cred_id: credId });
         hideLoading();
         if (error) {
           showToast('保存失败: ' + error.message);
@@ -2942,9 +2930,9 @@
     if (sb) {
       showLoading('验证账号中…', 1.6, true);
       try {
-        const { data: faces, error } = await sb.from('user_faces').select('email').eq('email', acc);
+        const { data: accExists, error } = await sb.rpc('qxnet_face_exists', { p_email: acc });
         if (error) throw error;
-        if (!faces || faces.length === 0) {
+        if (!accExists) {
           hideLoading();
           return showToast('账号不存在，请先注册');
         }
@@ -3111,8 +3099,8 @@
       // 查询是否已有人脸数据
       let isExistingFace = false;
       try {
-        const { data: faces } = await sb.from('user_faces').select('email').eq('email', email);
-        if (faces && faces.length > 0) {
+        const { data: faceExists } = await sb.rpc('qxnet_face_exists', { p_email: email });
+        if (faceExists) {
           isExistingFace = true;
         }
       } catch(e) {}
@@ -3189,14 +3177,10 @@
           // 保存人脸特征到 Supabase
           const email = $('faceAccountInput').value.trim();
           showLoading('保存人脸中…');
-          const { error } = await sb.from('user_faces').insert({
-            user_id: email,
-            email: email,
-            face_data: { 
-              detected: true, 
-              score: 0.8,
-              descriptor: Array.from(bestDescriptor)
-            }
+          const { error } = await sb.rpc('qxnet_face_enroll', {
+            p_email: email,
+            p_descriptor: Array.from(bestDescriptor),
+            p_score: 0.8
           });
           hideLoading();
           if (error) {
@@ -3246,10 +3230,10 @@
     // 查询是否已有人脸数据，自动改标题
     if (firstStepAccount && sb) {
       try {
-        const { data: faces } = await sb.from('user_faces').select('email').eq('email', firstStepAccount);
+        const { data: faceExists } = await sb.rpc('qxnet_face_exists', { p_email: firstStepAccount });
         const titleEl = document.querySelector('#addFaceView .g-welcome-title');
         const descEl = document.querySelector('#addFaceView .g-welcome-email');
-        if (faces && faces.length > 0) {
+        if (faceExists) {
           if (titleEl) titleEl.textContent = '修改人脸';
           if (descEl) descEl.textContent = '已有人脸数据，重新采集将覆盖原记录';
         } else {
@@ -3820,23 +3804,19 @@
         if (!card) return showToast('请输入卡密 / 授权码');
         if (!sb) { hideLoading(); return showToast('云端服务暂不可用，请刷新重试'); }
         showLoading('验证卡密中…');
-        const { data: cardData, error: cardError } = await sb
-          .from('cards')
-          .select('*')
-          .eq('card_key', card)
-          .eq('used', false)
-          .single();
-        if (cardError || !cardData) {
+        // 卡密校验走 SECURITY DEFINER RPC：前端不再有 cards 表权限（防批量枚举卡密）
+        const { data: cardType, error: cardError } = await sb.rpc('qxnet_check_card', { p_key: card });
+        if (cardError || !cardType) {
           hideLoading();
           return showToast('卡密无效或已使用');
         }
         showLoading('注册中…');
         let days = 36500;
-        if (cardData.type === 'day') days = 1;
-        else if (cardData.type === 'week') days = 7;
-        else if (cardData.type === 'month') days = 30;
-        else if (cardData.type === 'quarter') days = 90;
-        else if (cardData.type === 'lifetime') days = 36500;
+        if (cardType === 'day') days = 1;
+        else if (cardType === 'week') days = 7;
+        else if (cardType === 'month') days = 30;
+        else if (cardType === 'quarter') days = 90;
+        else if (cardType === 'lifetime') days = 36500;
         const expiresAt = new Date();
         expiresAt.setDate(expiresAt.getDate() + days);
         const { data, error } = await sb.auth.signUp({
@@ -3855,10 +3835,7 @@
           if (error.message.includes('User already registered')) showToast('该邮箱已注册');
           else showToast('注册失败，请重试');
         } else {
-          await sb
-            .from('cards')
-            .update({ used: true })
-            .eq('card_key', card);
+          await sb.rpc('qxnet_consume_card', { p_key: card });
           hideLoading();
           // 注册成功：自动保存账号密码，下次进入自动填写
           saveLogin(acc, pwd);
@@ -4384,20 +4361,13 @@
         if (bestDescriptor) {
           // 从数据库查找匹配的用户
           tip.textContent = '正在比对身份...';
-          const { data: faces, error } = await sb.from('user_faces').select('email, face_data');
+          // 1:N 比对放到服务端 RPC：人脸特征不落到前端，只返回匹配到的邮箱
+          const { data: matchedEmail, error } = await sb.rpc('qxnet_face_login', {
+            p_descriptor: Array.from(bestDescriptor),
+            p_threshold: 0.6
+          });
           if (error) throw error;
-          
-          let matchedUser = null;
-          let minDistance = 0.6; // 阈值，越小越严格
-          for (const face of faces) {
-            if (!face.face_data || !face.face_data.descriptor) continue;
-            const storedDescriptor = new Float32Array(face.face_data.descriptor);
-            const distance = faceapi.euclideanDistance(bestDescriptor, storedDescriptor);
-            if (distance < minDistance) {
-              minDistance = distance;
-              matchedUser = face.email;
-            }
-          }
+          let matchedUser = matchedEmail || null;
           
           if (matchedUser) {
             tip.textContent = `识别成功！欢迎 ${matchedUser}`;
