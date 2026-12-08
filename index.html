@@ -2953,8 +2953,8 @@
 
   async function goNextStep() {
     const acc = $('accountInput').value.trim();
-    if (!acc) return showToast('请输入账号');
-    if (!acc.includes('@')) return showToast('请输入正确的邮箱账号');
+    if (!acc) { showToast('请输入账号'); return false; }
+    if (!acc.includes('@')) { showToast('请输入正确的邮箱账号'); return false; }
     
     // 验证账号是否存在
     if (sb) {
@@ -2964,7 +2964,8 @@
         if (error) throw error;
         if (!accExists) {
           hideLoading();
-          return showToast('账号不存在，请先注册');
+          showToast('账号不存在，请先注册');
+          return false;
         }
       } catch(e) {
         hideLoading();
@@ -3005,6 +3006,27 @@
       submitBtn.textContent = '登录';
       updateCredFields();
     }, 150);
+    return true;
+  }
+
+  // 人脸只做身份识别；识别成功后用邮箱验证码建立 Supabase 会话，避免无会话直接跳转
+  async function startFaceOtpLogin(email) {
+    if (!sb) { showToast('云端服务暂不可用，请刷新重试'); return; }
+    $('accountInput').value = email;
+    const ok = await goNextStep();
+    if (!ok) return;
+    await new Promise(r => setTimeout(r, 260));
+    setLoginType('otp');
+    state.loginStep = 2;
+    showLoading('发送验证码…', 1.6, true);
+    const { error } = await sb.auth.signInWithOtp({ email: email, options: { shouldCreateUser: false } });
+    hideLoading();
+    if (error) {
+      showToast('验证码发送失败，请改用密码登录');
+      return;
+    }
+    showToast('人脸已识别，验证码已发送到邮箱');
+    setTimeout(() => { const el = $('otpInput'); if (el) el.focus(); }, 300);
   }
 
   function backToStep1() {
@@ -3791,11 +3813,10 @@
             }
           }
         } else if (state.loginType === 'face') {
-          // 人脸识别登录
-          showLoading('人脸识别中…', 1.6, true);
-          setTimeout(() => {
-            hideLoading(showLoginSuccess);
-          }, 1500);
+          // 人脸识别必须走扫描流程；禁止直接跳过验证
+          hideLoading();
+          showToast('请先完成人脸扫描');
+          return;
         } else {
           // 验证码登录
           const token = $('otpInput').value.trim();
@@ -4446,10 +4467,8 @@
 
           setTimeout(() => {
             if (matchedUser) {
-              showToast('人脸识别成功，登录中...');
-              setTimeout(() => {
-                window.location.href = getSiteUrl();
-              }, 800);
+              showToast('人脸识别成功，正在发送验证码...');
+              startFaceOtpLogin(matchedUser);
             }
           }, 500);
         } else {
