@@ -10,6 +10,7 @@ const WINDOW_MS = 60_000;
 const ALLOWED_ORIGINS = new Set([
   "https://qxnet.de5.net",
   "https://www.qxnet.de5.net",
+  "https://qwertyuio12378.github.io",
   "https://qxnet.cc.cd",
   "https://www.qxnet.cc.cd",
   "http://localhost:3000",
