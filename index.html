@@ -1498,7 +1498,7 @@
             <video id="faceVideo" autoplay playsinline muted></video>
             <canvas id="faceCanvas"></canvas>
             <div class="face-scan-line"></div>
-            <div class="face-scan-tip" id="faceTip">请将面部对准框内，识别后需邮箱验证码</div>
+            <div class="face-scan-tip" id="faceTip">请将面部对准框内，并眨一下眼</div>
             <div class="face-placeholder" id="facePlaceholder">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"/>
@@ -3009,24 +3009,49 @@
     return true;
   }
 
-  // 人脸只做身份识别；识别成功后用邮箱验证码建立 Supabase 会话，避免无会话直接跳转
-  async function startFaceOtpLogin(email) {
-    if (!sb) { showToast('云端服务暂不可用，请刷新重试'); return; }
-    $('accountInput').value = email;
-    const ok = await goNextStep();
-    if (!ok) return;
-    await new Promise(r => setTimeout(r, 260));
-    setLoginType('otp');
-    state.loginStep = 2;
-    showLoading('发送验证码…', 1.6, true);
-    const { error } = await sb.auth.signInWithOtp({ email: email, options: { shouldCreateUser: false } });
-    hideLoading();
-    if (error) {
-      showToast('验证码发送失败，请改用密码登录');
-      return;
+  // 纯人脸登录：服务端 1:N 比对 + 卡密许可校验，返回一次性 token_hash，前端换 Supabase 会话
+  async function startFaceLogin(descriptor) {
+    if (!sb) { showToast('云端服务暂不可用，请刷新重试'); return false; }
+    showLoading('正在验证人脸…', 1.6, true);
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      let res;
+      try {
+        res = await fetch(SUPABASE_URL + '/functions/v1/face-login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': SUPABASE_ANON_KEY,
+            'Authorization': 'Bearer ' + SUPABASE_ANON_KEY
+          },
+          body: JSON.stringify({ descriptor: Array.from(descriptor), device_id: deviceId || '' }),
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data || data.ok !== true || !data.token_hash) {
+        hideLoading(true);
+        showToast((data && data.error) || '人脸验证失败，请重试');
+        return false;
+      }
+      const { error } = await sb.auth.verifyOtp({ token_hash: data.token_hash, type: 'magiclink' });
+      if (error) {
+        hideLoading(true);
+        showToast('登录凭证校验失败，请重试');
+        return false;
+      }
+      hideLoading(true);
+      showToast('人脸登录成功');
+      await goMainPage();
+      return true;
+    } catch (err) {
+      hideLoading(true);
+      showToast(err && err.name === 'AbortError' ? '人脸验证超时，请重试' : '人脸验证服务连接失败');
+      return false;
     }
-    showToast('人脸已识别，验证码已发送到邮箱');
-    setTimeout(() => { const el = $('otpInput'); if (el) el.focus(); }, 300);
   }
 
   function backToStep1() {
@@ -4362,7 +4387,7 @@
     }
   })();
 
-  // 人脸识别
+  // 人脸识别 / 纯人脸登录
   (function() {
     const startBtn = $('faceStartBtn');
     const tip = $('faceTip');
@@ -4372,6 +4397,33 @@
 
     let stream = null;
     let scanning = false;
+
+    // 眼裂高宽比：睁眼约 0.28~0.35，闭眼降到 0.10~0.18
+    function eyeRatio(points) {
+      if (!points || points.length < 6) return 0;
+      const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+      const h = (dist(points[1], points[5]) + dist(points[2], points[4])) / 2;
+      const w = dist(points[0], points[3]);
+      return w > 0 ? h / w : 0;
+    }
+
+    // 真活体检测：必须检测到“睁眼 -> 闭眼 -> 再睁眼”，照片/静态图过不了
+    async function waitForBlink() {
+      const startedAt = Date.now();
+      let sawClosed = false;
+      while (Date.now() - startedAt < 8000) {
+        try {
+          const result = await faceapi.detectSingleFace(video).withFaceLandmarks();
+          if (result) {
+            const ear = (eyeRatio(result.landmarks.getLeftEye()) + eyeRatio(result.landmarks.getRightEye())) / 2;
+            if (ear < 0.18) sawClosed = true;
+            else if (sawClosed && ear > 0.22) return true;
+          }
+        } catch (e) {}
+        await new Promise(r => setTimeout(r, 120));
+      }
+      return false;
+    }
 
     async function loadModel() {
       const ok = await loadFaceModel((p, text) => {
@@ -4388,6 +4440,7 @@
       if (scanning) return;
       scanning = true;
       startBtn.textContent = '加载中...';
+      startBtn.style.background = '';
       // 隐藏占位图标，显示视频
       const placeholder = $('facePlaceholder');
       if (placeholder) placeholder.style.display = 'none';
@@ -4404,24 +4457,34 @@
       try {
         tip.textContent = '正在打开摄像头...';
         if (!stream) {
-          stream = await navigator.mediaDevices.getUserMedia({ 
-            video: { width: 1280, height: 720 } 
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 1280, height: 720 }
           });
           video.srcObject = stream;
           await video.play();
         }
 
-        startBtn.textContent = '识别中...';
-        tip.textContent = '请将面部对准框内...';
+        startBtn.textContent = '活体检测中...';
+        tip.textContent = '请将面部对准框内，并眨一下眼';
 
         // 等待视频稳定
         await new Promise(r => setTimeout(r, 500));
 
-        // 多次检测，提取人脸特征
+        const blinked = await waitForBlink();
+        if (!blinked) {
+          tip.textContent = '未检测到眨眼，请正对镜头再试一次';
+          startBtn.textContent = '重试';
+          scanning = false;
+          return;
+        }
+
+        startBtn.textContent = '识别中...';
+        tip.textContent = '活体通过，正在提取人脸...';
+
+        // 活体通过后再提取特征，避免用静态照片直接取特征
         let bestDescriptor = null;
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < 6; i++) {
           try {
-            // 用detectAllFaces一次性加载所有功能
             const results = await faceapi.detectAllFaces(video)
               .withFaceLandmarks()
               .withFaceDescriptors();
@@ -4435,45 +4498,30 @@
             scanning = false;
             return;
           }
-          tip.textContent = `检测中... (${i+1}/5)`;
-          await new Promise(r => setTimeout(r, 300));
+          tip.textContent = `检测中... (${i + 1}/6)`;
+          await new Promise(r => setTimeout(r, 250));
         }
 
-        if (bestDescriptor) {
-          // 从数据库查找匹配的用户
-          tip.textContent = '正在比对身份...';
-          // 1:N 比对放到服务端 RPC：人脸特征不落到前端，只返回匹配到的邮箱
-          const { data: matchedEmail, error } = await sb.rpc('qxnet_face_login', {
-            p_descriptor: Array.from(bestDescriptor),
-            p_threshold: 0.6
-          });
-          if (error) throw error;
-          let matchedUser = matchedEmail || null;
-          
-          if (matchedUser) {
-            tip.textContent = `识别成功！欢迎 ${matchedUser}`;
-            startBtn.textContent = '识别成功';
-            startBtn.style.background = 'linear-gradient(135deg, #10B981, #34D399)';
-          } else {
-            tip.textContent = '未找到匹配的人脸，请先添加人脸';
-            startBtn.textContent = '识别失败';
-            startBtn.style.background = 'linear-gradient(135deg, #EF4444, #F87171)';
-          }
-
-          if (stream) {
-            stream.getTracks().forEach(t => t.stop());
-            stream = null;
-          }
-
-          setTimeout(() => {
-            if (matchedUser) {
-              showToast('人脸识别成功，正在发送验证码...');
-              startFaceOtpLogin(matchedUser);
-            }
-          }, 500);
-        } else {
+        if (!bestDescriptor) {
           tip.textContent = '未检测到人脸，请正对镜头';
           startBtn.textContent = '重试';
+          scanning = false;
+          return;
+        }
+
+        // 关摄像头再做服务端比对和会话签发
+        if (stream) {
+          stream.getTracks().forEach(t => t.stop());
+          stream = null;
+        }
+
+        tip.textContent = '正在验证身份并建立会话...';
+        startBtn.textContent = '验证中...';
+        const loginOk = await startFaceLogin(bestDescriptor);
+        if (!loginOk) {
+          tip.textContent = '人脸验证未通过，请重试';
+          startBtn.textContent = '重试';
+          startBtn.style.background = 'linear-gradient(135deg, #EF4444, #F87171)';
         }
       } catch (err) {
         if (err.name === 'NotAllowedError' || err.message.includes('Permission denied')) {
