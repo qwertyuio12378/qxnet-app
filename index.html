@@ -23,6 +23,10 @@
     return false;
   }
   tryInitSupabase();
+  // 从系统返回栈恢复登录页时，BFCache 会保留旧页面状态；强制重载，避免停在半截流程。
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) location.reload();
+  });
   // SDK 走 defer 异步加载：页面先可用，客户端就绪后补齐（最多轮询 10 秒）
   (function () {
     let tries = 0;
