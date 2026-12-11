@@ -23,6 +23,10 @@
     return false;
   }
   tryInitSupabase();
+  // 从系统返回栈恢复登录页时，BFCache 会保留旧页面状态；强制重载，避免停在半截流程。
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) location.reload();
+  });
   // SDK 走 defer 异步加载：页面先可用，客户端就绪后补齐（最多轮询 10 秒）
   (function () {
     let tries = 0;
@@ -1498,7 +1502,7 @@
             <video id="faceVideo" autoplay playsinline muted></video>
             <canvas id="faceCanvas"></canvas>
             <div class="face-scan-line"></div>
-            <div class="face-scan-tip" id="faceTip">请将面部对准框内</div>
+            <div class="face-scan-tip" id="faceTip">请将面部对准框内，并眨一下眼</div>
             <div class="face-placeholder" id="facePlaceholder">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                 <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"/>
@@ -1806,7 +1810,7 @@
   let deviceId = readLocalDeviceId();
   const hadLocal = !!deviceId;
   const idLabel = document.getElementById('deviceIdLabel');
-  idLabel.textContent = hadLocal ? '设备ID: ' + deviceId + ' v18' : '设备ID: 识别中… v18';
+  idLabel.textContent = hadLocal ? '设备ID: ' + deviceId + ' v19' : '设备ID: 识别中… v19';
   if (hadLocal) reportVisit(deviceId);
 
   // 异步向后端注册/恢复：本地有→保活并确认；本地无→按 IP+设备特征找回旧 ID，找不到才新建
@@ -2953,18 +2957,19 @@
 
   async function goNextStep() {
     const acc = $('accountInput').value.trim();
-    if (!acc) return showToast('请输入账号');
-    if (!acc.includes('@')) return showToast('请输入正确的邮箱账号');
+    if (!acc) { showToast('请输入账号'); return false; }
+    if (!acc.includes('@')) { showToast('请输入正确的邮箱账号'); return false; }
     
     // 验证账号是否存在
     if (sb) {
       showLoading('验证账号中…', 1.6, true);
       try {
-        const { data: accExists, error } = await sb.rpc('qxnet_face_exists', { p_email: acc });
+        const { data: accExists, error } = await sb.rpc('qxnet_account_exists', { p_email: acc });
         if (error) throw error;
         if (!accExists) {
           hideLoading();
-          return showToast('账号不存在，请先注册');
+          showToast('账号不存在，请先注册');
+          return false;
         }
       } catch(e) {
         hideLoading();
@@ -3005,6 +3010,52 @@
       submitBtn.textContent = '登录';
       updateCredFields();
     }, 150);
+    return true;
+  }
+
+  // 纯人脸登录：服务端 1:N 比对 + 卡密许可校验，返回一次性 token_hash，前端换 Supabase 会话
+  async function startFaceLogin(descriptor) {
+    if (!sb) { showToast('云端服务暂不可用，请刷新重试'); return false; }
+    showLoading('正在验证人脸…', 1.6, true);
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      let res;
+      try {
+        res = await fetch(SUPABASE_URL + '/functions/v1/face-login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': SUPABASE_ANON_KEY,
+            'Authorization': 'Bearer ' + SUPABASE_ANON_KEY
+          },
+          body: JSON.stringify({ descriptor: Array.from(descriptor), device_id: deviceId || '' }),
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data || data.ok !== true || !data.token_hash) {
+        hideLoading(true);
+        showToast((data && data.error) || '人脸验证失败，请重试');
+        return false;
+      }
+      const { error } = await sb.auth.verifyOtp({ token_hash: data.token_hash, type: 'magiclink' });
+      if (error) {
+        hideLoading(true);
+        showToast('登录凭证校验失败，请重试');
+        return false;
+      }
+      hideLoading(true);
+      showToast('人脸登录成功');
+      await goMainPage();
+      return true;
+    } catch (err) {
+      hideLoading(true);
+      showToast(err && err.name === 'AbortError' ? '人脸验证超时，请重试' : '人脸验证服务连接失败');
+      return false;
+    }
   }
 
   function backToStep1() {
@@ -3791,11 +3842,10 @@
             }
           }
         } else if (state.loginType === 'face') {
-          // 人脸识别登录
-          showLoading('人脸识别中…', 1.6, true);
-          setTimeout(() => {
-            hideLoading(showLoginSuccess);
-          }, 1500);
+          // 人脸识别必须走扫描流程；禁止直接跳过验证
+          hideLoading();
+          showToast('请先完成人脸扫描');
+          return;
         } else {
           // 验证码登录
           const token = $('otpInput').value.trim();
@@ -4341,7 +4391,7 @@
     }
   })();
 
-  // 人脸识别
+  // 人脸识别 / 纯人脸登录
   (function() {
     const startBtn = $('faceStartBtn');
     const tip = $('faceTip');
@@ -4351,6 +4401,33 @@
 
     let stream = null;
     let scanning = false;
+
+    // 眼裂高宽比：睁眼约 0.28~0.35，闭眼降到 0.10~0.18
+    function eyeRatio(points) {
+      if (!points || points.length < 6) return 0;
+      const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+      const h = (dist(points[1], points[5]) + dist(points[2], points[4])) / 2;
+      const w = dist(points[0], points[3]);
+      return w > 0 ? h / w : 0;
+    }
+
+    // 真活体检测：必须检测到“睁眼 -> 闭眼 -> 再睁眼”，照片/静态图过不了
+    async function waitForBlink() {
+      const startedAt = Date.now();
+      let sawClosed = false;
+      while (Date.now() - startedAt < 8000) {
+        try {
+          const result = await faceapi.detectSingleFace(video).withFaceLandmarks();
+          if (result) {
+            const ear = (eyeRatio(result.landmarks.getLeftEye()) + eyeRatio(result.landmarks.getRightEye())) / 2;
+            if (ear < 0.18) sawClosed = true;
+            else if (sawClosed && ear > 0.22) return true;
+          }
+        } catch (e) {}
+        await new Promise(r => setTimeout(r, 120));
+      }
+      return false;
+    }
 
     async function loadModel() {
       const ok = await loadFaceModel((p, text) => {
@@ -4367,6 +4444,7 @@
       if (scanning) return;
       scanning = true;
       startBtn.textContent = '加载中...';
+      startBtn.style.background = '';
       // 隐藏占位图标，显示视频
       const placeholder = $('facePlaceholder');
       if (placeholder) placeholder.style.display = 'none';
@@ -4383,24 +4461,34 @@
       try {
         tip.textContent = '正在打开摄像头...';
         if (!stream) {
-          stream = await navigator.mediaDevices.getUserMedia({ 
-            video: { width: 1280, height: 720 } 
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: 1280, height: 720 }
           });
           video.srcObject = stream;
           await video.play();
         }
 
-        startBtn.textContent = '识别中...';
-        tip.textContent = '请将面部对准框内...';
+        startBtn.textContent = '活体检测中...';
+        tip.textContent = '请将面部对准框内，并眨一下眼';
 
         // 等待视频稳定
         await new Promise(r => setTimeout(r, 500));
 
-        // 多次检测，提取人脸特征
+        const blinked = await waitForBlink();
+        if (!blinked) {
+          tip.textContent = '未检测到眨眼，请正对镜头再试一次';
+          startBtn.textContent = '重试';
+          scanning = false;
+          return;
+        }
+
+        startBtn.textContent = '识别中...';
+        tip.textContent = '活体通过，正在提取人脸...';
+
+        // 活体通过后再提取特征，避免用静态照片直接取特征
         let bestDescriptor = null;
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < 6; i++) {
           try {
-            // 用detectAllFaces一次性加载所有功能
             const results = await faceapi.detectAllFaces(video)
               .withFaceLandmarks()
               .withFaceDescriptors();
@@ -4414,47 +4502,30 @@
             scanning = false;
             return;
           }
-          tip.textContent = `检测中... (${i+1}/5)`;
-          await new Promise(r => setTimeout(r, 300));
+          tip.textContent = `检测中... (${i + 1}/6)`;
+          await new Promise(r => setTimeout(r, 250));
         }
 
-        if (bestDescriptor) {
-          // 从数据库查找匹配的用户
-          tip.textContent = '正在比对身份...';
-          // 1:N 比对放到服务端 RPC：人脸特征不落到前端，只返回匹配到的邮箱
-          const { data: matchedEmail, error } = await sb.rpc('qxnet_face_login', {
-            p_descriptor: Array.from(bestDescriptor),
-            p_threshold: 0.6
-          });
-          if (error) throw error;
-          let matchedUser = matchedEmail || null;
-          
-          if (matchedUser) {
-            tip.textContent = `识别成功！欢迎 ${matchedUser}`;
-            startBtn.textContent = '识别成功';
-            startBtn.style.background = 'linear-gradient(135deg, #10B981, #34D399)';
-          } else {
-            tip.textContent = '未找到匹配的人脸，请先添加人脸';
-            startBtn.textContent = '识别失败';
-            startBtn.style.background = 'linear-gradient(135deg, #EF4444, #F87171)';
-          }
-
-          if (stream) {
-            stream.getTracks().forEach(t => t.stop());
-            stream = null;
-          }
-
-          setTimeout(() => {
-            if (matchedUser) {
-              showToast('人脸识别成功，登录中...');
-              setTimeout(() => {
-                window.location.href = getSiteUrl();
-              }, 800);
-            }
-          }, 500);
-        } else {
+        if (!bestDescriptor) {
           tip.textContent = '未检测到人脸，请正对镜头';
           startBtn.textContent = '重试';
+          scanning = false;
+          return;
+        }
+
+        // 关摄像头再做服务端比对和会话签发
+        if (stream) {
+          stream.getTracks().forEach(t => t.stop());
+          stream = null;
+        }
+
+        tip.textContent = '正在验证身份并建立会话...';
+        startBtn.textContent = '验证中...';
+        const loginOk = await startFaceLogin(bestDescriptor);
+        if (!loginOk) {
+          tip.textContent = '人脸验证未通过，请重试';
+          startBtn.textContent = '重试';
+          startBtn.style.background = 'linear-gradient(135deg, #EF4444, #F87171)';
         }
       } catch (err) {
         if (err.name === 'NotAllowedError' || err.message.includes('Permission denied')) {
