@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>QXNET 认证</title>
 <link rel="preconnect" href="https://gngcducutevgllbaejec.supabase.co" crossorigin>
 <link rel="dns-prefetch" href="https://gngcducutevgllbaejec.supabase.co">
@@ -271,6 +272,33 @@
     position: relative;
     z-index: 1;
   }
+  .hero-secure {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: -2px 0 12px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid #CFFAFE;
+    background: #F0FDFF;
+    color: #0E7490;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    position: relative;
+    z-index: 1;
+  }
+  .hero-secure svg { width: 12px; height: 12px; stroke: #0891B2; fill: none; stroke-width: 2; }
+  .hero-secure .hero-secure-dot {
+    width: 4px; height: 4px; border-radius: 50%; background: #06B6D4;
+    box-shadow: 0 0 0 3px rgba(6,182,212,.1);
+  }
+  .hero-secure .hero-secure-state { font-size: 9px; color: #67A6B5; letter-spacing: .12em; }
+  .hero-secure.insecure { color: #B45353; border-color: #FECACA; background: #FFF5F5; }
+  .hero-secure.insecure svg { stroke: #D16A6A; }
+  .hero-secure.insecure .hero-secure-dot { background: #D16A6A; box-shadow: 0 0 0 3px rgba(209,106,106,.1); }
+  .hero-secure.insecure .hero-secure-state { color: #C47A7A; }
+
   .hero-tip {
     background: #F8FAFC;
     border: 1px solid #E2E8F0;
@@ -1390,6 +1418,12 @@
     </div>
     <div class="hero-title" id="heroTitle">QXNET 智能弱网控制台</div>
     <div class="hero-sub" id="heroSub">登录后畅享最完美的2.1.5</div>
+    <div class="hero-secure" id="heroSecure" role="status" aria-live="polite">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
+      <span id="heroSecureLabel">加密传输通道</span>
+      <span class="hero-secure-dot" aria-hidden="true"></span>
+      <span class="hero-secure-state" id="heroSecureState">TLS</span>
+    </div>
     <div class="hero-tip">
       <span class="hero-tip-inner" id="heroTip">原汁原味的QXNET2.1.5版本，实现了原版的地区延迟计算。&nbsp;&nbsp;&nbsp;&nbsp;原汁原味的QXNET2.1.5版本，实现了原版的地区延迟计算。</span>
     </div>
@@ -4264,6 +4298,35 @@
       setTimeout(() => p.remove(), 600);
     }
   });
+})();
+</script>
+
+<script>
+// 传输层安全状态：非 HTTPS 不进入登录流程
+(function () {
+  var localHost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  var secure = (location.protocol === 'https:' || localHost) && window.isSecureContext !== false;
+  var box = document.getElementById('heroSecure');
+  var label = document.getElementById('heroSecureLabel');
+  var state = document.getElementById('heroSecureState');
+  if (!box || !label || !state) return;
+  if (secure) return;
+
+  box.classList.add('insecure');
+  label.textContent = '连接未加密';
+  state.textContent = 'HTTP';
+
+  var overlay = document.createElement('div');
+  overlay.id = 'secureTransportOverlay';
+  overlay.setAttribute('role', 'alertdialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(248,250,252,.86);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);display:flex;align-items:center;justify-content:center;padding:24px;';
+  overlay.innerHTML = '<div style="max-width:320px;width:100%;padding:28px 22px;border-radius:24px;background:rgba(255,255,255,.9);border:1px solid rgba(255,255,255,.95);box-shadow:0 24px 60px rgba(31,58,102,.14);text-align:center;font-family:-apple-system,BlinkMacSystemFont,\'PingFang SC\',sans-serif;">'
+    + '<div style="width:44px;height:44px;margin:0 auto 14px;border-radius:50%;display:grid;place-items:center;background:#FFF5F5;color:#D16A6A;font-size:22px;">!</div>'
+    + '<div style="font-size:16px;font-weight:700;color:#111827;">连接未加密</div>'
+    + '<div style="margin-top:8px;font-size:12.5px;line-height:1.65;color:#7D8798;">请通过 HTTPS 访问 QXNET。当前连接已阻止登录，避免账号信息明文传输。</div>'
+    + '</div>';
+  document.body.appendChild(overlay);
 })();
 </script>
 
