@@ -1418,11 +1418,9 @@
     </div>
     <div class="hero-title" id="heroTitle">QXNET 智能弱网控制台</div>
     <div class="hero-sub" id="heroSub">登录后畅享最完美的2.1.5</div>
-    <div class="hero-secure" id="heroSecure" role="status" aria-live="polite">
+    <div class="hero-secure" id="heroSecure" role="status" aria-label="加密传输通道已启用">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
-      <span id="heroSecureLabel">加密传输通道</span>
       <span class="hero-secure-dot" aria-hidden="true"></span>
-      <span class="hero-secure-state" id="heroSecureState">TLS</span>
     </div>
     <div class="hero-tip">
       <span class="hero-tip-inner" id="heroTip">原汁原味的QXNET2.1.5版本，实现了原版的地区延迟计算。&nbsp;&nbsp;&nbsp;&nbsp;原汁原味的QXNET2.1.5版本，实现了原版的地区延迟计算。</span>
@@ -4307,14 +4305,11 @@
   var localHost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   var secure = (location.protocol === 'https:' || localHost) && window.isSecureContext !== false;
   var box = document.getElementById('heroSecure');
-  var label = document.getElementById('heroSecureLabel');
-  var state = document.getElementById('heroSecureState');
-  if (!box || !label || !state) return;
+  if (!box) return;
   if (secure) return;
 
   box.classList.add('insecure');
-  label.textContent = '连接未加密';
-  state.textContent = 'HTTP';
+  box.setAttribute('aria-label', '连接未加密');
 
   var overlay = document.createElement('div');
   overlay.id = 'secureTransportOverlay';
